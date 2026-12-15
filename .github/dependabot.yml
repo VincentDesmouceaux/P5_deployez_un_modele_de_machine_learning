@@ -1,17 +1,73 @@
 version: 2
+
 updates:
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 10
+
+    groups:
+      security-updates:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+      pydantic-stack:
+        patterns:
+          - "pydantic"
+          - "pydantic-core"
+          - "typing-inspection"
+
+      fastapi-stack:
+        patterns:
+          - "fastapi"
+          - "starlette"
+          - "anyio"
+          - "httpx"
+          - "uvicorn"
+
+      machine-learning-stack:
+        patterns:
+          - "scikit-learn"
+          - "numpy"
+          - "pandas"
+          - "scipy"
+          - "joblib"
+          - "threadpoolctl"
+
+      database-stack:
+        patterns:
+          - "sqlalchemy"
+          - "psycopg2-binary"
+
+      testing-stack:
+        patterns:
+          - "pytest"
+          - "pytest-cov"
+          - "coverage"
+
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
 
+    groups:
+      github-actions:
+        patterns:
+          - "*"

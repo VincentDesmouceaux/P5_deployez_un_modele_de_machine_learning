@@ -47,6 +47,7 @@ jobs:
         run: |
           python -m pytest \
             --cov=app \
+            --cov-fail-under=95 \
             --cov-report=term-missing \
             --cov-report=xml:reports/coverage.xml \
             --cov-report=html:reports/coverage_html
