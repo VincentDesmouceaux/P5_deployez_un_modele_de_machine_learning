@@ -1,0 +1,60 @@
+# Git repository
+.git
+.github
+.gitignore
+
+# Python virtual environments
+.venv
+venv
+env
+
+# Python cache
+__pycache__
+**/__pycache__
+*.pyc
+*.pyo
+*.pyd
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# IDE configuration
+.idea
+.vscode
+
+# Operating system files
+.DS_Store
+**/.DS_Store
+
+# Testing and coverage
+.pytest_cache
+.coverage
+.coverage.*
+htmlcov
+reports
+tests
+
+# Development resources
+notebooks
+data
+docs
+scripts
+db
+
+# Temporary files
+*.log
+*.tmp
+*.bak
+
+# Distribution artifacts
+build
+dist
+*.egg-info
+
+# Docker Compose
+docker-compose*.yml
+compose*.yml
