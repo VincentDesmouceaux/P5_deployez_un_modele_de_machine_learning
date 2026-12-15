@@ -6,19 +6,23 @@ on:
       - main
       - develop
       - "feature/**"
+
   pull_request:
     branches:
       - main
       - develop
+
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+
   test:
     name: Run tests and coverage
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     env:
       PYTHONPATH: ${{ github.workspace }}
@@ -28,8 +32,11 @@ jobs:
         python-version: ["3.11"]
 
     steps:
+
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -60,19 +67,78 @@ jobs:
             reports/coverage.xml
             reports/coverage_html
 
+      - name: Build Docker image
+        run: |
+          docker build --pull \
+            -t p5-ml-api:ci .
+
+      - name: Check Docker Python runtime
+        run: |
+          docker run --rm \
+            --entrypoint python \
+            p5-ml-api:ci \
+            --version
+
+      - name: Check Docker dependencies
+        run: |
+          docker run --rm \
+            --entrypoint python \
+            p5-ml-api:ci \
+            -m pip check
+
+      - name: Check non-root execution
+        run: |
+          docker run --rm \
+            --entrypoint python \
+            p5-ml-api:ci \
+            -c "import os; assert os.getuid() != 0"
+
+      - name: Start Docker container
+        run: |
+          docker run -d \
+            --name p5-ci-api \
+            -e PREDICTION_LOGGING=false \
+            -p 127.0.0.1:7860:7860 \
+            p5-ml-api:ci
+
+      - name: Run container smoke tests
+        run: |
+          python scripts/smoke_test.py \
+            --base-url http://127.0.0.1:7860 \
+            --timeout 180
+
+      - name: Display container logs
+        if: always()
+        run: |
+          docker logs p5-ci-api || true
+
+      - name: Remove test container
+        if: always()
+        run: |
+          docker rm -f p5-ci-api || true
+
   deploy:
     name: Deploy to Hugging Face Spaces
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
     needs: test
 
     if: github.ref == 'refs/heads/main'
+
+    concurrency:
+      group: huggingface-production
+      cancel-in-progress: false
 
     environment:
       name: production
 
     steps:
+
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Sync repository to Hugging Face Space
         uses: huggingface/hub-sync@v0.3.0
@@ -82,3 +148,15 @@ jobs:
           hf_token: ${{ secrets.HF_TOKEN }}
           repo_type: space
           space_sdk: docker
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Run production smoke tests
+        run: |
+          python scripts/smoke_test.py \
+            --base-url https://thecruiser-p5-ml-api-futurisys.hf.space \
+            --timeout 600 \
+            --read-only

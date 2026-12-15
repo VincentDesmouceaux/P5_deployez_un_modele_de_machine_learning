@@ -1,63 +1,249 @@
 name: Dependabot Auto-Merge
 
 on:
-  pull_request_target:
+  workflow_run:
+    workflows:
+      - CI/CD Pipeline
     types:
-      - opened
-      - reopened
-      - synchronize
+      - completed
 
 permissions:
   contents: write
   pull-requests: write
+  actions: write
+
+concurrency:
+  group: dependabot-selective-merge
+  cancel-in-progress: false
 
 jobs:
   auto-merge:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     if: >-
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.base.ref == 'main'
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request'
 
     steps:
-      - name: Fetch Dependabot metadata
-        id: metadata
-        uses: dependabot/fetch-metadata@v2
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Enable selective auto-merge
-        if: >-
-          steps.metadata.outputs.package-ecosystem == 'pip' &&
-          (
-            steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
-            steps.metadata.outputs.update-type == 'version-update:semver-minor'
-          )
+      - name: Validate and merge eligible dependency updates
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          DEPENDENCIES: ${{ steps.metadata.outputs.dependency-names }}
         shell: bash
         run: |
-          IFS=',' read -ra packages <<< "$DEPENDENCIES"
+          python - <<'PYTHON'
+          import base64
+          import json
+          import os
+          import re
+          import subprocess
 
-          for package in "${packages[@]}"; do
-            package=$(echo "$package" | xargs | tr '[:upper:]' '[:lower:]' | tr '_' '-')
+          repo = os.environ["GITHUB_REPOSITORY"]
 
-            case "$package" in
-              fastapi|starlette|pydantic|pydantic-core|anyio|certifi|httpx|uvicorn|typing-inspection|typing-extensions)
-                echo "Authorized dependency: $package"
-                ;;
-              *)
-                echo "Manual review required: $package"
-                exit 0
-                ;;
-            esac
-          done
+          with open(os.environ["GITHUB_EVENT_PATH"]) as stream:
+              event = json.load(stream)
 
-          if [ -z "$DEPENDENCIES" ]; then
-            echo "Missing dependency metadata."
-            exit 0
-          fi
+          run = event["workflow_run"]
 
-          gh pr merge --auto --squash "$PR_URL"
+          def api(endpoint, method="GET", payload=None):
+              command = [
+                  "gh", "api", endpoint,
+                  "--method", method,
+              ]
+
+              if payload is not None:
+                  command += ["--input", "-"]
+
+              result = subprocess.run(
+                  command,
+                  input=json.dumps(payload) if payload is not None else None,
+                  text=True,
+                  capture_output=True,
+                  check=True,
+              )
+
+              return json.loads(result.stdout) if result.stdout else None
+
+          def skip(reason):
+              print(f"[SKIP] {reason}")
+              raise SystemExit(0)
+
+          if run["workflow_id"] != 293739149:
+              skip("Unexpected CI workflow")
+
+          if run["event"] != "pull_request":
+              skip("Not a pull request workflow")
+
+          if run["conclusion"] != "success":
+              skip("CI did not succeed")
+
+          if (run.get("head_repository") or {}).get("full_name") != repo:
+              skip("External repository")
+
+          candidates = run.get("pull_requests", [])
+
+          if len(candidates) != 1:
+              skip("No unique pull request association")
+
+          number = candidates[0]["number"]
+
+          pr = api(f"repos/{repo}/pulls/{number}")
+
+          if pr["state"] != "open" or pr["draft"]:
+              skip("Pull request is closed or draft")
+
+          if pr["user"]["login"] != "dependabot[bot]":
+              skip("Not a Dependabot pull request")
+
+          if pr["base"]["ref"] != "main":
+              skip("Target branch is not main")
+
+          if (pr["head"].get("repo") or {}).get("full_name") != repo:
+              skip("Unexpected head repository")
+
+          if pr["head"]["sha"] != run["head_sha"]:
+              skip("Pull request changed after CI")
+
+          if pr["changed_files"] != 1:
+              skip("Multiple modified files")
+
+          files = api(f"repos/{repo}/pulls/{number}/files")
+
+          if len(files) != 1:
+              skip("Unexpected file count")
+
+          if files[0]["filename"] != "requirements.txt":
+              skip("Only requirements.txt updates are eligible")
+
+          if files[0]["status"] != "modified":
+              skip("Unexpected file modification")
+
+          main = api(f"repos/{repo}/branches/main")
+
+          base_sha = main["commit"]["sha"]
+          head_sha = pr["head"]["sha"]
+
+          if pr["base"]["sha"] != base_sha:
+              skip("Base branch changed")
+
+          comparison = api(
+              f"repos/{repo}/compare/{base_sha}...{head_sha}"
+          )
+
+          if comparison["merge_base_commit"]["sha"] != base_sha:
+              skip("Pull request must be updated against main")
+
+          def requirements(sha):
+              data = api(
+                  f"repos/{repo}/contents/requirements.txt?ref={sha}"
+              )
+
+              content = base64.b64decode(data["content"]).decode()
+              packages = {}
+
+              for line in content.splitlines():
+                  line = line.strip()
+
+                  if not line or line.startswith("#"):
+                      continue
+
+                  match = re.fullmatch(
+                      r"([A-Za-z0-9_.-]+)==([0-9]+(?:[.][0-9]+)+)",
+                      line,
+                  )
+
+                  if not match:
+                      skip("Non-standard dependency pin")
+
+                  name = re.sub(
+                      r"[-_.]+", "-", match.group(1).lower()
+                  )
+
+                  if name in packages:
+                      skip("Duplicate dependency")
+
+                  packages[name] = tuple(
+                      int(part)
+                      for part in match.group(2).split(".")
+                  )
+
+              return packages
+
+          old = requirements(base_sha)
+          new = requirements(head_sha)
+
+          if old.keys() != new.keys():
+              skip("Dependency additions or removals require review")
+
+          allowed = {
+              "fastapi",
+              "starlette",
+              "pydantic",
+              "pydantic-core",
+              "anyio",
+              "certifi",
+              "httpx",
+              "httpcore",
+              "h11",
+              "uvicorn",
+              "typing-inspection",
+              "typing-extensions",
+              "annotated-types",
+              "annotated-doc",
+              "idna",
+              "psycopg2-binary",
+          }
+
+          changed = {
+              name for name in old
+              if old[name] != new[name]
+          }
+
+          if not changed:
+              skip("No dependency changes")
+
+          for name in sorted(changed):
+              if name not in allowed:
+                  skip(f"Manual review required: {name}")
+
+              if new[name] <= old[name]:
+                  skip(f"Non-incremental update: {name}")
+
+              if new[name][0] != old[name][0]:
+                  skip(f"Major update: {name}")
+
+              if old[name][0] == 0 and new[name][1] != old[name][1]:
+                  skip(f"Potentially breaking pre-1.0 update: {name}")
+
+              print(f"[PASS] Authorized update: {name}")
+
+          latest = api(f"repos/{repo}/pulls/{number}")
+
+          if latest["head"]["sha"] != head_sha:
+              skip("Pull request head changed")
+
+          if latest["base"]["sha"] != base_sha:
+              skip("Pull request base changed")
+
+          result = api(
+              f"repos/{repo}/pulls/{number}/merge",
+              method="PUT",
+              payload={
+                  "sha": head_sha,
+                  "merge_method": "squash",
+              },
+          )
+
+          if not result.get("merged"):
+              raise RuntimeError("GitHub refused the merge")
+
+          print(f"[PASS] Pull request #{number} merged")
+
+          api(
+              f"repos/{repo}/actions/workflows/ci-cd.yml/dispatches",
+              method="POST",
+              payload={"ref": "main"},
+          )
+
+          print("[PASS] Production CI/CD explicitly triggered")
+          PYTHON
