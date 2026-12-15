@@ -1,53 +1,94 @@
 version: 2
 
 updates:
+
+  # ============================================================
+  # PYTHON DEPENDENCIES
+  # ============================================================
+
   - package-ecosystem: "pip"
     directory: "/"
+
     schedule:
       interval: "weekly"
       day: "monday"
+
     open-pull-requests-limit: 10
 
+    labels:
+      - "dependencies"
+      - "python"
+
+    ignore:
+      # NumPy 2.5+ requires Python 3.12 or later.
+      - dependency-name: "numpy"
+        versions:
+          - ">=2.5"
+
     groups:
+
+      # Security updates
       security-updates:
         applies-to: security-updates
         patterns:
           - "*"
 
-      pydantic-stack:
-        patterns:
-          - "pydantic"
-          - "pydantic-core"
-          - "typing-inspection"
-
-      fastapi-stack:
+      # FastAPI and ASGI dependency stack
+      api-stack:
         patterns:
           - "fastapi"
           - "starlette"
+          - "pydantic"
+          - "pydantic-core"
+          - "annotated-types"
+          - "annotated-doc"
+          - "typing-inspection"
+          - "typing-extensions"
           - "anyio"
           - "httpx"
+          - "httpcore"
+          - "h11"
           - "uvicorn"
+          - "idna"
+          - "certifi"
 
+      # Machine learning and numerical computing
       machine-learning-stack:
         patterns:
           - "scikit-learn"
           - "numpy"
           - "pandas"
+          - "pandas-stubs"
           - "scipy"
           - "joblib"
           - "threadpoolctl"
+          - "narwhals"
 
+      # Database dependencies
       database-stack:
         patterns:
           - "sqlalchemy"
           - "psycopg2-binary"
 
+      # Linting dependencies
+      linting-stack:
+        patterns:
+          - "flake8"
+          - "flake8-html"
+          - "pyflakes"
+          - "pycodestyle"
+          - "mccabe"
+
+      # Testing and coverage dependencies
       testing-stack:
         patterns:
           - "pytest"
           - "pytest-cov"
           - "coverage"
+          - "pluggy"
+          - "iniconfig"
 
+      # Remaining minor and patch updates
       minor-and-patch:
         patterns:
           - "*"
@@ -55,17 +96,46 @@ updates:
           - "minor"
           - "patch"
 
+  # ============================================================
+  # DOCKER BASE IMAGE
+  # ============================================================
+
   - package-ecosystem: "docker"
     directory: "/"
+
     schedule:
       interval: "weekly"
       day: "monday"
 
+    open-pull-requests-limit: 3
+
+    labels:
+      - "dependencies"
+      - "docker"
+
+    ignore:
+      # Keep Docker aligned with Python 3.11 in CI.
+      - dependency-name: "python"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+
+  # ============================================================
+  # GITHUB ACTIONS
+  # ============================================================
+
   - package-ecosystem: "github-actions"
     directory: "/"
+
     schedule:
       interval: "weekly"
       day: "monday"
+
+    open-pull-requests-limit: 5
+
+    labels:
+      - "dependencies"
+      - "github-actions"
 
     groups:
       github-actions:
