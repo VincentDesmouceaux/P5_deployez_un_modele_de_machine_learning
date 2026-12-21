@@ -141,7 +141,7 @@ jobs:
           persist-credentials: false
 
       - name: Sync repository to Hugging Face Space
-        uses: huggingface/hub-sync@v0.3.0
+        uses: huggingface/hub-sync@v0.4.0
         with:
           github_repo_id: ${{ github.repository }}
           huggingface_repo_id: ${{ vars.HF_SPACE_ID }}
